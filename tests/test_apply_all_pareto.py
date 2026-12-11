@@ -102,6 +102,14 @@ def test_skips_double_confirm(monkeypatch):
     assert [x["plan_id"] for x in r["skipped"]] == ["d"]
 
 
+def test_cards_off_by_env(monkeypatch):
+    monkeypatch.setenv("ADLOOP_CARDS", "0")
+    assert approval.cards_enabled() is False
+    assert approval.client_shows_cards() is False
+    monkeypatch.setenv("ADLOOP_CARDS", "1")
+    assert approval.cards_enabled() is True
+
+
 def test_store_without_list_refuses(monkeypatch):
     _setup(monkeypatch)
     a = _plan("a", "a@x", "1")

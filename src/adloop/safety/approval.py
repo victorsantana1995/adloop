@@ -66,6 +66,13 @@ def set_approval_secret(secret: bytes) -> None:
     _secret = bytes(secret)
 
 
+def cards_enabled() -> bool:
+    """Pareto fork: ADLOOP_CARDS=0 turns the approval card off (the app's own tool prompt is used)."""
+    import os
+
+    return os.environ.get("ADLOOP_CARDS", "1") != "0"
+
+
 def client_shows_cards() -> bool:
     """Whether the calling AI app declared MCP Apps support.
 
@@ -73,6 +80,8 @@ def client_shows_cards() -> bool:
     request, so this also works on a stateless server. Anything that cannot
     be read counts as "no cards", which keeps the chat flow.
     """
+    if not cards_enabled():
+        return False
     try:
         from fastmcp.server.dependencies import get_context
 

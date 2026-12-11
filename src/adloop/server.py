@@ -465,7 +465,9 @@ def _tool(*, title: str, annotations: ToolAnnotations, tags: set[str], **kwargs)
                 tool_tags.add("ads:read")
             else:
                 tool_tags.add("ads:write")
-        if not annotations.read_only_hint and name not in _NO_CARD_TOOLS:
+        from adloop.safety.approval import cards_enabled
+
+        if not annotations.read_only_hint and name not in _NO_CARD_TOOLS and cards_enabled():
             # Write tools return a preview; apps with MCP Apps support
             # render it as the approval card.
             options["meta"] = {**(options.get("meta") or {}), "ui": {"resourceUri": CARD_URI}}
