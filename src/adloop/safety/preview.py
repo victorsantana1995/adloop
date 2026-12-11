@@ -34,6 +34,8 @@ class ChangePlan:
     # Pareto fork: who drafted the plan (MCP session and signed-in user).
     # "Apply all" only applies plans with the same origin as the clicked card.
     origin: str = ""
+    # Pareto fork: True once this plan's card was shown (the card reports it with its code).
+    seen: bool = False
 
     # Payload the applier needs but a preview must never show: an upload's rows
     # (the caller id cannot be hashed, so call uploads carry raw phone numbers),
@@ -216,11 +218,11 @@ def claim_plan(plan_id: str) -> ChangePlan | None:
     return plan
 
 
-def pending_plans() -> list[ChangePlan]:
-    """Pareto fork: pending plans of the current tenant, oldest first (empty if the store cannot list)."""
+def pending_plans_or_none() -> list[ChangePlan] | None:
+    """Pareto fork: pending plans of the current tenant, oldest first; None if the store cannot list."""
     from adloop.runtime import current_tenant
 
     lister = getattr(_active_store, "list", None)
     if lister is None:
-        return []
+        return None
     return sorted(lister(current_tenant()), key=lambda p: p.created_at)

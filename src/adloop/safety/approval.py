@@ -129,23 +129,20 @@ def upload_code_valid(code: str, now: float | None = None) -> bool:
 
 
 def current_origin() -> str:
-    """Pareto fork: "<session>|<user>" of the calling client, "" when unknown."""
-    session = user = ""
-    try:
-        from fastmcp.server.dependencies import get_context
+    """Pareto fork: who is calling: the signed-in user's e-mail (or sub), "local" without login.
 
-        session = str(get_context().session_id or "")
-    except Exception:
-        pass
+    Not the MCP session id: on stateless HTTP it changes with every request.
+    """
     try:
         from fastmcp.server.dependencies import get_access_token
 
         token = get_access_token()
-        claims = getattr(token, "claims", None) or {}
-        user = str(claims.get("email") or claims.get("sub") or getattr(token, "client_id", "") or "")
     except Exception:
-        pass
-    return f"{session}|{user}" if session else ""
+        token = None
+    if token is None:
+        return "local"
+    claims = getattr(token, "claims", None) or {}
+    return str(claims.get("email") or claims.get("sub") or getattr(token, "client_id", "") or "")
 
 
 def card_click_active() -> bool:

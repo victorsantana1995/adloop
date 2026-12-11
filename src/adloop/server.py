@@ -6001,6 +6001,7 @@ def approve_change(
     code: str,
     action: str = "test",
     acknowledged: bool = False,
+    plan_ids: list[str] | None = None,
 ) -> dict:
     """Run, apply or discard a previewed change from its approval card.
 
@@ -6012,7 +6013,10 @@ def approve_change(
         code: The card's approval code for this plan.
         action: "test" (dry run), "apply" (real change), "discard", or
             "apply_all" (Pareto fork: test and apply every pending change of
-            this chat, oldest first, stopping at the first failure).
+            this chat, oldest first, stopping at the first failure); "seen"
+            and "batch" are the card reporting it is shown and asking which
+            shown changes "apply_all" would apply.
+        plan_ids: For "apply_all", the changes listed on the card.
         acknowledged: The user ticked "cannot be undone"; required to apply a
             plan that needs double confirmation.
     """
@@ -6021,8 +6025,8 @@ def approve_change(
     from adloop.safety.audit import log_mutation
     from adloop.safety.preview import get_plan, remove_plan
 
-    if action not in {"test", "apply", "discard", "apply_all"}:
-        return {"error": "action must be test, apply, discard or apply_all."}
+    if action not in {"test", "apply", "discard", "apply_all", "seen", "batch"}:
+        return {"error": "action must be test, apply, discard, apply_all, seen or batch."}
     plan = get_plan(plan_id)
     if plan is None:
         return {
@@ -6032,8 +6036,12 @@ def approve_change(
     if not code_matches(plan, code):
         return {"error": "This card does not match the change. Draft the change again."}
     config = current_config()
+    if action == "seen":
+        return _mark_seen(plan)
+    if action == "batch":
+        return _batch(plan)
     if action == "apply_all":
-        return _apply_all(config, plan, _impl)
+        return _apply_all(config, plan, _impl, plan_ids or [])
     if action == "discard":
         remove_plan(plan_id)
         log_mutation(
@@ -6056,46 +6064,95 @@ def approve_change(
         return _impl(config, plan_id=plan_id, dry_run=action == "test")
 
 
-def _apply_all(config, clicked, impl) -> dict:
-    """Pareto fork: apply every pending plan with the clicked card's origin.
+def _mark_seen(plan) -> dict:
+    """Pareto fork: the card reports it is on screen (its code was checked by the caller)."""
+    from adloop.safety.preview import store_plan
 
-    Same safety as clicking each card: only a card click reaches this (code
-    checked by the caller), each plan gets its test run before the real apply,
-    plans that need the "cannot be undone" tick are skipped, and the batch
-    stops at the first result that is not a clean success.
+    if not plan.seen:
+        plan.seen = True
+        store_plan(plan)
+    return {"status": "SEEN", "plan_id": plan.plan_id}
+
+
+def _batch_plans(clicked) -> list | None:
+    """Shown, pending plans of the same person, oldest first; None if the store cannot list."""
+    from adloop.safety.approval import current_origin
+    from adloop.safety.preview import pending_plans_or_none
+
+    plans = pending_plans_or_none()
+    if plans is None:
+        return None
+    origin = current_origin()
+    if not origin or clicked.origin != origin:
+        return []
+    return [p for p in plans if p.origin == origin and (p.seen or p.plan_id == clicked.plan_id)]
+
+
+def _batch(clicked) -> dict:
+    """Pareto fork: what "Aplicar todos" on this card would apply, for the card to list."""
+    plans = _batch_plans(clicked)
+    if plans is None:
+        return {"error": "Apply all is not available on this server."}
+    return {
+        "status": "BATCH",
+        "plans": [
+            {"plan_id": p.plan_id, "operation": p.operation, "entity_type": p.entity_type,
+             "entity_id": p.entity_id, "customer_id": p.customer_id,
+             "requires_double_confirm": p.requires_double_confirm}
+            for p in plans
+        ],
+    }
+
+
+def _apply_all(config, clicked, impl, plan_ids) -> dict:
+    """Pareto fork: apply the changes listed on the clicked card, and only those.
+
+    Same safety as clicking each card: only a card click reaches this (the
+    clicked plan's code is checked by the caller); every listed plan must be
+    pending, already shown on its own card and drafted by the same person;
+    each one is tested before the real apply; plans that need the "cannot be
+    undone" tick are skipped; the batch stops at the first result that is not
+    a clean success.
     """
-    from adloop.safety.approval import card_click, current_origin
-    from adloop.safety.preview import get_plan, pending_plans
+    from adloop.safety.approval import card_click
+    from adloop.safety.preview import get_plan
 
-    origin = clicked.origin
-    if not origin or origin != current_origin():
-        return {"error": "Apply all needs the same chat that drafted the changes. Use Apply on each card."}
-    batch = [p for p in pending_plans() if p.origin == origin]
+    allowed = _batch_plans(clicked)
+    if allowed is None:
+        return {"error": "Apply all is not available on this server. Use Apply on each card."}
+    allowed_ids = {p.plan_id for p in allowed}
+    wanted = [str(i) for i in plan_ids]
+    if not wanted or clicked.plan_id not in wanted:
+        return {"error": "Apply all needs the list shown on this card. Reload the card and try again."}
+    stray = [i for i in wanted if i not in allowed_ids]
+    if stray:
+        return {"error": f"These changes are not shown on a card of yours or are no longer pending: {', '.join(stray)}. Nothing was applied."}
+    order = {p.plan_id: n for n, p in enumerate(allowed)}
     applied, skipped = [], []
-    for p in batch:
-        if p.requires_double_confirm:
-            skipped.append({"plan_id": p.plan_id, "operation": p.operation, "reason": "needs the cannot-be-undone tick on its own card"})
+    for pid in sorted(set(wanted), key=lambda i: order[i]):
+        current = get_plan(pid)
+        if current is None:
+            continue
+        if current.requires_double_confirm:
+            skipped.append({"plan_id": pid, "operation": current.operation, "reason": "needs the cannot-be-undone tick on its own card"})
             continue
         with card_click():
-            current = get_plan(p.plan_id)
-            if current is None:
-                continue
             if current.dry_run_result is None:
-                test = impl(config, plan_id=p.plan_id, dry_run=True)
+                test = impl(config, plan_id=pid, dry_run=True)
                 if (test or {}).get("status") != "DRY_RUN_SUCCESS" or test.get("dry_run_forced_by"):
                     return {"status": "APPLY_ALL_STOPPED", "applied": applied, "skipped": skipped,
-                            "failed": {"plan_id": p.plan_id, "operation": p.operation, "result": test},
-                            "error": f"Stopped at {p.operation} ({p.plan_id}): the test run failed. Nothing after it was applied."}
-            result = impl(config, plan_id=p.plan_id, dry_run=False)
+                            "failed": {"plan_id": pid, "operation": current.operation, "result": test},
+                            "error": f"Stopped at {current.operation} ({pid}): the test run failed. Nothing after it was applied."}
+            result = impl(config, plan_id=pid, dry_run=False)
         status = (result or {}).get("status")
-        if status not in {"APPLIED", "PARTIAL_UPLOAD"}:
+        if status != "APPLIED":
             out = {"status": "APPLY_ALL_STOPPED", "applied": applied, "skipped": skipped,
-                   "failed": {"plan_id": p.plan_id, "operation": p.operation, "result": result},
-                   "error": f"Stopped at {p.operation} ({p.plan_id}): {status or 'error'}. Nothing after it was applied; read the account back."}
-            if status in {"UNKNOWN_OUTCOME", "PARTIAL_APPLY"}:
+                   "failed": {"plan_id": pid, "operation": current.operation, "result": result},
+                   "error": f"Stopped at {current.operation} ({pid}): {status or 'error'}. Nothing after it was applied; read the account back."}
+            if status in {"UNKNOWN_OUTCOME", "PARTIAL_APPLY", "PARTIAL_UPLOAD"}:
                 out["status"] = status
             return out
-        applied.append({"plan_id": p.plan_id, "operation": p.operation})
+        applied.append({"plan_id": pid, "operation": current.operation})
     return {"status": "APPLIED_ALL", "applied": applied, "skipped": skipped,
             "message": f"{len(applied)} change(s) applied" + (f", {len(skipped)} skipped" if skipped else "") + "."}
 

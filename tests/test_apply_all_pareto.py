@@ -1,9 +1,9 @@
-"""Pareto fork: "Apply all" on the approval card."""
+"""Pareto fork: "Aplicar todos" on the approval card applies only the shown list."""
 
 import adloop.safety.approval as approval
 import adloop.safety.preview as preview
 from adloop.safety.preview import ChangePlan, store_plan
-from adloop.server import _apply_all
+from adloop.server import _apply_all, _batch, _mark_seen
 
 
 class FakeImpl:
@@ -16,42 +16,70 @@ class FakeImpl:
         if plan_id == self.fail_on and not dry_run:
             return {"status": "ERROR", "error": "boom"}
         if dry_run:
-            plan = preview.get_plan(plan_id)
-            plan.dry_run_result = {"ok": True}
+            preview.get_plan(plan_id).dry_run_result = {"ok": True}
             return {"status": "DRY_RUN_SUCCESS"}
         preview.remove_plan(plan_id)
         return {"status": "APPLIED"}
 
 
-def _setup(monkeypatch, origin="s1|a@x"):
+def _setup(monkeypatch, who="a@x"):
     preview.set_plan_store(preview.InMemoryPlanStore())
-    monkeypatch.setattr(approval, "current_origin", lambda: origin)
+    monkeypatch.setattr(approval, "current_origin", lambda: who)
 
 
-def _plan(pid, origin, created, **kw):
-    p = ChangePlan(plan_id=pid, operation="op_" + pid, created_at=created, origin=origin, **kw)
+def _plan(pid, origin, created, seen=True, **kw):
+    p = ChangePlan(plan_id=pid, operation="op_" + pid, created_at=created, origin=origin, seen=seen, **kw)
     store_plan(p)
     return p
 
 
-def test_applies_only_same_origin_in_order_with_test_first(monkeypatch):
+def test_applies_listed_in_order_with_test_first(monkeypatch):
     _setup(monkeypatch)
-    a = _plan("a", "s1|a@x", "1")
-    _plan("b", "s1|a@x", "2")
-    _plan("other", "s2|b@x", "0")
+    a = _plan("a", "a@x", "1")
+    _plan("b", "a@x", "2")
     impl = FakeImpl()
-    r = _apply_all(None, a, impl)
+    r = _apply_all(None, a, impl, ["b", "a"])
     assert r["status"] == "APPLIED_ALL"
     assert impl.calls == [("a", True), ("a", False), ("b", True), ("b", False)]
-    assert preview.get_plan("other") is not None
+
+
+def test_unseen_plan_is_not_listed_nor_applied(monkeypatch):
+    _setup(monkeypatch)
+    a = _plan("a", "a@x", "1")
+    _plan("z", "a@x", "2", seen=False)
+    assert [p["plan_id"] for p in _batch(a)["plans"]] == ["a"]
+    impl = FakeImpl()
+    r = _apply_all(None, a, impl, ["a", "z"])
+    assert "error" in r and impl.calls == []
+    assert preview.get_plan("z") is not None
+
+
+def test_mark_seen_adds_to_batch(monkeypatch):
+    _setup(monkeypatch)
+    a = _plan("a", "a@x", "1")
+    z = _plan("z", "a@x", "2", seen=False)
+    _mark_seen(z)
+    assert [p["plan_id"] for p in _batch(a)["plans"]] == ["a", "z"]
+
+
+def test_other_person_plans_excluded_and_refused(monkeypatch):
+    _setup(monkeypatch)
+    a = _plan("a", "a@x", "1")
+    _plan("o", "b@x", "0")
+    assert [p["plan_id"] for p in _batch(a)["plans"]] == ["a"]
+    impl = FakeImpl()
+    assert "error" in _apply_all(None, a, impl, ["a", "o"])
+    monkeypatch.setattr(approval, "current_origin", lambda: "b@x")
+    assert "error" in _apply_all(None, a, impl, ["a"])
+    assert impl.calls == []
 
 
 def test_stops_at_first_failure(monkeypatch):
     _setup(monkeypatch)
-    a = _plan("a", "s1|a@x", "1")
-    _plan("b", "s1|a@x", "2")
-    _plan("c", "s1|a@x", "3")
-    r = _apply_all(None, a, FakeImpl(fail_on="b"))
+    a = _plan("a", "a@x", "1")
+    _plan("b", "a@x", "2")
+    _plan("c", "a@x", "3")
+    r = _apply_all(None, a, FakeImpl(fail_on="b"), ["a", "b", "c"])
     assert r["status"] == "APPLY_ALL_STOPPED"
     assert [x["plan_id"] for x in r["applied"]] == ["a"]
     assert preview.get_plan("c") is not None
@@ -59,18 +87,22 @@ def test_stops_at_first_failure(monkeypatch):
 
 def test_skips_double_confirm(monkeypatch):
     _setup(monkeypatch)
-    a = _plan("a", "s1|a@x", "1")
-    _plan("d", "s1|a@x", "2", requires_double_confirm=True)
-    r = _apply_all(None, a, FakeImpl())
+    a = _plan("a", "a@x", "1")
+    _plan("d", "a@x", "2", requires_double_confirm=True)
+    r = _apply_all(None, a, FakeImpl(), ["a", "d"])
     assert [x["plan_id"] for x in r["skipped"]] == ["d"]
-    assert preview.get_plan("d") is not None
 
 
-def test_refuses_other_caller_or_unknown_origin(monkeypatch):
-    _setup(monkeypatch, origin="s9|z@x")
-    a = _plan("a", "s1|a@x", "1")
+def test_store_without_list_refuses(monkeypatch):
+    _setup(monkeypatch)
+    a = _plan("a", "a@x", "1")
+
+    class NoList(preview.InMemoryPlanStore):
+        list = None
+
+    store = NoList()
+    store.store("local", a)
+    preview.set_plan_store(store)
     impl = FakeImpl()
-    assert "error" in _apply_all(None, a, impl)
-    a.origin = ""
-    assert "error" in _apply_all(None, a, impl)
+    assert "error" in _apply_all(None, a, impl, ["a"])
     assert impl.calls == []

@@ -118,6 +118,7 @@
     <button id="test" class="primary" data-t="test">Test run</button>
     <button id="apply" class="primary hidden" data-t="apply">Apply</button>
     <button id="applyAll" class="primary hidden">Aplicar todos</button>
+    <span id="batchList" class="hidden" style="display:block;width:100%;font-size:12px;opacity:.8"></span>
   </div>
 </div>
 <script>
@@ -471,7 +472,8 @@
     $("discard").classList.toggle("hidden", finished);
     $("test").disabled = busy;
     $("apply").disabled = busy || needsAck;
-    $("applyAll").classList.toggle("hidden", finished);
+    $("applyAll").classList.toggle("hidden", finished || batch.length < 2);
+    $("batchList").classList.toggle("hidden", finished || batch.length < 2);
     $("applyAll").disabled = busy;
     $("discard").disabled = busy;
     $("stepTest").classList.toggle("done", tested);
@@ -501,7 +503,7 @@
     try {
       const result = await request("tools/call", {
         name: plan.tool,
-        arguments: { plan_id: plan.planId, code: plan.code, action, acknowledged: $("ack").checked },
+        arguments: { plan_id: plan.planId, code: plan.code, action, acknowledged: $("ack").checked, plan_ids: action === "apply_all" ? batch.map((p) => p.plan_id) : undefined },
       });
       const r = resultPayload(result);
       const status = r.status || "";
@@ -556,6 +558,19 @@
     }
   }
 
+  var batch = [];
+  async function loadBatch() {
+    try {
+      await request("tools/call", { name: plan.tool, arguments: { plan_id: plan.planId, code: plan.code, action: "seen" } });
+      const r = resultPayload(await request("tools/call", { name: plan.tool, arguments: { plan_id: plan.planId, code: plan.code, action: "batch" } }));
+      batch = (r && r.plans) || [];
+    } catch (err) { batch = []; }
+    $("applyAll").textContent = "Aplicar todos (" + batch.length + ")";
+    $("batchList").textContent = "Aplicar todos inclui: " + batch.map((p) => humanize(p.operation) + (p.entity_id ? " " + p.entity_id : "") + (p.requires_double_confirm ? " (pulado: confirme no cartão dele)" : "")).join(" · ");
+    updateButtons();
+    reportSize();
+  }
+
   function tell(template) {
     const text = template.replace("{op}", humanize(plan.preview.operation)).replace("{id}", plan.planId);
     request("ui/message", { role: "user", content: { type: "text", text } }).catch(() => {});
@@ -568,6 +583,7 @@
     const preview = resultPayload(result);
     plan = { planId: meta.plan_id, code: meta.code, tool: meta.tool || "approve_change", preview, view: meta.view };
     render();
+    loadBatch();
   }
 
   window.addEventListener("message", (event) => {
