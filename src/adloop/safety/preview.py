@@ -31,6 +31,9 @@ class ChangePlan:
     # the dialog but never answers it would otherwise leave every retry
     # waiting until its own timeout; see approval.confirm_in_dialog.
     dialog_requested_at: str = ""
+    # Pareto fork: who drafted the plan (MCP session and signed-in user).
+    # "Apply all" only applies plans with the same origin as the clicked card.
+    origin: str = ""
 
     # Payload the applier needs but a preview must never show: an upload's rows
     # (the caller id cannot be hashed, so call uploads carry raw phone numbers),
@@ -125,6 +128,10 @@ class InMemoryPlanStore:
         with self._lock:
             self._plans.pop((tenant, plan_id), None)
 
+    def list(self, tenant: str) -> list[ChangePlan]:
+        with self._lock:
+            return [p for (t, _), p in self._plans.items() if t == tenant]
+
     def claim(self, tenant: str, plan_id: str) -> ChangePlan | None:
         with self._lock:
             return self._plans.pop((tenant, plan_id), None)
@@ -146,6 +153,10 @@ def get_plan_store() -> PlanStore:
 def store_plan(plan: ChangePlan) -> None:
     """Store a plan for later retrieval by confirm_and_apply."""
     from adloop.runtime import current_tenant
+    from adloop.safety.approval import current_origin
+
+    if not plan.origin:
+        plan.origin = current_origin()
 
     _active_store.store(current_tenant(), plan)
 
@@ -203,3 +214,13 @@ def claim_plan(plan_id: str) -> ChangePlan | None:
     if plan is not None:
         store.remove(tenant, plan_id)
     return plan
+
+
+def pending_plans() -> list[ChangePlan]:
+    """Pareto fork: pending plans of the current tenant, oldest first (empty if the store cannot list)."""
+    from adloop.runtime import current_tenant
+
+    lister = getattr(_active_store, "list", None)
+    if lister is None:
+        return []
+    return sorted(lister(current_tenant()), key=lambda p: p.created_at)

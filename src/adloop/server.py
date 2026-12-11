@@ -6010,7 +6010,9 @@ def approve_change(
     Args:
         plan_id: The plan shown on the card.
         code: The card's approval code for this plan.
-        action: "test" (dry run), "apply" (real change) or "discard".
+        action: "test" (dry run), "apply" (real change), "discard", or
+            "apply_all" (Pareto fork: test and apply every pending change of
+            this chat, oldest first, stopping at the first failure).
         acknowledged: The user ticked "cannot be undone"; required to apply a
             plan that needs double confirmation.
     """
@@ -6019,8 +6021,8 @@ def approve_change(
     from adloop.safety.audit import log_mutation
     from adloop.safety.preview import get_plan, remove_plan
 
-    if action not in {"test", "apply", "discard"}:
-        return {"error": "action must be test, apply or discard."}
+    if action not in {"test", "apply", "discard", "apply_all"}:
+        return {"error": "action must be test, apply, discard or apply_all."}
     plan = get_plan(plan_id)
     if plan is None:
         return {
@@ -6030,6 +6032,8 @@ def approve_change(
     if not code_matches(plan, code):
         return {"error": "This card does not match the change. Draft the change again."}
     config = current_config()
+    if action == "apply_all":
+        return _apply_all(config, plan, _impl)
     if action == "discard":
         remove_plan(plan_id)
         log_mutation(
@@ -6050,6 +6054,50 @@ def approve_change(
         }
     with card_click():
         return _impl(config, plan_id=plan_id, dry_run=action == "test")
+
+
+def _apply_all(config, clicked, impl) -> dict:
+    """Pareto fork: apply every pending plan with the clicked card's origin.
+
+    Same safety as clicking each card: only a card click reaches this (code
+    checked by the caller), each plan gets its test run before the real apply,
+    plans that need the "cannot be undone" tick are skipped, and the batch
+    stops at the first result that is not a clean success.
+    """
+    from adloop.safety.approval import card_click, current_origin
+    from adloop.safety.preview import get_plan, pending_plans
+
+    origin = clicked.origin
+    if not origin or origin != current_origin():
+        return {"error": "Apply all needs the same chat that drafted the changes. Use Apply on each card."}
+    batch = [p for p in pending_plans() if p.origin == origin]
+    applied, skipped = [], []
+    for p in batch:
+        if p.requires_double_confirm:
+            skipped.append({"plan_id": p.plan_id, "operation": p.operation, "reason": "needs the cannot-be-undone tick on its own card"})
+            continue
+        with card_click():
+            current = get_plan(p.plan_id)
+            if current is None:
+                continue
+            if current.dry_run_result is None:
+                test = impl(config, plan_id=p.plan_id, dry_run=True)
+                if (test or {}).get("status") != "DRY_RUN_SUCCESS" or test.get("dry_run_forced_by"):
+                    return {"status": "APPLY_ALL_STOPPED", "applied": applied, "skipped": skipped,
+                            "failed": {"plan_id": p.plan_id, "operation": p.operation, "result": test},
+                            "error": f"Stopped at {p.operation} ({p.plan_id}): the test run failed. Nothing after it was applied."}
+            result = impl(config, plan_id=p.plan_id, dry_run=False)
+        status = (result or {}).get("status")
+        if status not in {"APPLIED", "PARTIAL_UPLOAD"}:
+            out = {"status": "APPLY_ALL_STOPPED", "applied": applied, "skipped": skipped,
+                   "failed": {"plan_id": p.plan_id, "operation": p.operation, "result": result},
+                   "error": f"Stopped at {p.operation} ({p.plan_id}): {status or 'error'}. Nothing after it was applied; read the account back."}
+            if status in {"UNKNOWN_OUTCOME", "PARTIAL_APPLY"}:
+                out["status"] = status
+            return out
+        applied.append({"plan_id": p.plan_id, "operation": p.operation})
+    return {"status": "APPLIED_ALL", "applied": applied, "skipped": skipped,
+            "message": f"{len(applied)} change(s) applied" + (f", {len(skipped)} skipped" if skipped else "") + "."}
 
 
 # ---------------------------------------------------------------------------

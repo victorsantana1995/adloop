@@ -128,6 +128,26 @@ def upload_code_valid(code: str, now: float | None = None) -> bool:
     return hmac.compare_digest(expected, signature)
 
 
+def current_origin() -> str:
+    """Pareto fork: "<session>|<user>" of the calling client, "" when unknown."""
+    session = user = ""
+    try:
+        from fastmcp.server.dependencies import get_context
+
+        session = str(get_context().session_id or "")
+    except Exception:
+        pass
+    try:
+        from fastmcp.server.dependencies import get_access_token
+
+        token = get_access_token()
+        claims = getattr(token, "claims", None) or {}
+        user = str(claims.get("email") or claims.get("sub") or getattr(token, "client_id", "") or "")
+    except Exception:
+        pass
+    return f"{session}|{user}" if session else ""
+
+
 def card_click_active() -> bool:
     """True while ``approve_change`` runs a click from the card."""
     return _card_click.get()

@@ -117,6 +117,7 @@
     <button id="discard" data-t="discard">Discard</button>
     <button id="test" class="primary" data-t="test">Test run</button>
     <button id="apply" class="primary hidden" data-t="apply">Apply</button>
+    <button id="applyAll" class="primary hidden">Aplicar todos</button>
   </div>
 </div>
 <script>
@@ -470,6 +471,8 @@
     $("discard").classList.toggle("hidden", finished);
     $("test").disabled = busy;
     $("apply").disabled = busy || needsAck;
+    $("applyAll").classList.toggle("hidden", finished);
+    $("applyAll").disabled = busy;
     $("discard").disabled = busy;
     $("stepTest").classList.toggle("done", tested);
     $("stepApply").classList.toggle("done", finished && tested);
@@ -531,6 +534,15 @@
         } else {
           setStatus(status === "DRY_RUN_SUCCESS" ? "warn" : "bad", r.remediation || r.message || r.error || status);
         }
+      } else if (action === "apply_all") {
+        if (status === "APPLIED_ALL") {
+          finished = true;
+          setStatus("ok", "Aplicado: " + (r.message || ""));
+          tell("Applied all pending changes on the AdLoop approval card: " + JSON.stringify({applied: r.applied, skipped: r.skipped}));
+        } else {
+          setStatus("bad", r.error || status);
+          tell("Apply all stopped on the AdLoop approval card: " + JSON.stringify(r));
+        }
       } else if (action === "discard") {
         finished = true;
         setStatus("info", t("discarded"));
@@ -580,6 +592,7 @@
 
   $("test").addEventListener("click", () => act("test"));
   $("apply").addEventListener("click", () => act("apply"));
+  $("applyAll").addEventListener("click", () => act("apply_all"));
   $("discard").addEventListener("click", () => act("discard"));
   $("ack").addEventListener("change", updateButtons);
   new ResizeObserver(reportSize).observe(document.documentElement);
