@@ -515,7 +515,7 @@
         finished = true;
         setStatus("warn", t(partial ? "partial" : "unknown") + (r.error ? " " + r.error : ""));
         tell(t(partial ? "msgPartial" : "msgUnknown"));
-      } else if (result && result.isError || r.error) {
+      } else if ((result && result.isError || r.error) && action !== "apply_all") {
         setStatus("bad", t("failed") + " " + (r.error || r.message || JSON.stringify(r)));
         if (/no pending plan|no longer pending/i.test(String(r.error || ""))) { finished = true; setStatus("info", t("gone")); }
       } else if (action === "test") {
@@ -542,8 +542,9 @@
           setStatus("ok", "Aplicado: " + (r.message || ""));
           tell("Applied all pending changes on the AdLoop approval card: " + JSON.stringify({applied: r.applied, skipped: r.skipped}));
         } else {
-          setStatus("bad", r.error || status);
-          tell("Apply all stopped on the AdLoop approval card: " + JSON.stringify(r));
+          finished = (r.applied || []).length > 0;
+          setStatus("bad", (r.error || status) + ((r.applied || []).length ? " Já aplicado: " + r.applied.map((a) => humanize(a.operation) + " " + a.plan_id).join(", ") + "." : ""));
+          tell("Apply all stopped on the AdLoop approval card. Already applied (do not draft again): " + JSON.stringify(r.applied || []) + ". Skipped: " + JSON.stringify(r.skipped || []) + ". Failed: " + JSON.stringify(r.failed || null) + ". Read the account back before drafting anything.");
         }
       } else if (action === "discard") {
         finished = true;

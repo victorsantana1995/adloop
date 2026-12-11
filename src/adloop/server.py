@@ -6066,11 +6066,13 @@ def approve_change(
 
 def _mark_seen(plan) -> dict:
     """Pareto fork: the card reports it is on screen (its code was checked by the caller)."""
-    from adloop.safety.preview import store_plan
+    from adloop.safety.preview import get_plan, store_plan
 
     if not plan.seen:
         plan.seen = True
-        store_plan(plan)
+        # Re-store only while still pending: an apply in flight has already claimed it.
+        if get_plan(plan.plan_id) is not None:
+            store_plan(plan)
     return {"status": "SEEN", "plan_id": plan.plan_id}
 
 
@@ -6142,13 +6144,13 @@ def _apply_all(config, clicked, impl, plan_ids) -> dict:
                 if (test or {}).get("status") != "DRY_RUN_SUCCESS" or test.get("dry_run_forced_by"):
                     return {"status": "APPLY_ALL_STOPPED", "applied": applied, "skipped": skipped,
                             "failed": {"plan_id": pid, "operation": current.operation, "result": test},
-                            "error": f"Stopped at {current.operation} ({pid}): the test run failed. Nothing after it was applied."}
+                            "error": f"Stopped at {current.operation} ({pid}): the test run failed. Nothing after it was applied. Already applied: " + (", ".join(f"{a['operation']} ({a['plan_id']})" for a in applied) or "none") + "."}
             result = impl(config, plan_id=pid, dry_run=False)
         status = (result or {}).get("status")
         if status != "APPLIED":
             out = {"status": "APPLY_ALL_STOPPED", "applied": applied, "skipped": skipped,
                    "failed": {"plan_id": pid, "operation": current.operation, "result": result},
-                   "error": f"Stopped at {current.operation} ({pid}): {status or 'error'}. Nothing after it was applied; read the account back."}
+                   "error": f"Stopped at {current.operation} ({pid}): {status or 'error'}. Nothing after it was applied. Already applied: " + (", ".join(f"{a['operation']} ({a['plan_id']})" for a in applied) or "none") + "; read the account back before drafting again."}
             if status in {"UNKNOWN_OUTCOME", "PARTIAL_APPLY", "PARTIAL_UPLOAD"}:
                 out["status"] = status
             return out

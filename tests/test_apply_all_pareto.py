@@ -82,7 +82,16 @@ def test_stops_at_first_failure(monkeypatch):
     r = _apply_all(None, a, FakeImpl(fail_on="b"), ["a", "b", "c"])
     assert r["status"] == "APPLY_ALL_STOPPED"
     assert [x["plan_id"] for x in r["applied"]] == ["a"]
+    assert "Already applied: op_a (a)" in r["error"]
     assert preview.get_plan("c") is not None
+
+
+def test_seen_does_not_revive_claimed_plan(monkeypatch):
+    _setup(monkeypatch)
+    a = _plan("a", "a@x", "1", seen=False)
+    preview.remove_plan("a")  # an apply in flight claimed it
+    _mark_seen(a)
+    assert preview.get_plan("a") is None
 
 
 def test_skips_double_confirm(monkeypatch):
