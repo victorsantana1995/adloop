@@ -507,7 +507,11 @@
       });
       const r = resultPayload(result);
       const status = r.status || "";
-      if (status === "PARTIAL_APPLY" || status === "UNKNOWN_OUTCOME") {
+      if (/no pending plan|no longer pending/i.test(String(r.error || ""))) {
+        // Pareto fork: another card's "Aplicar todos" (or a discard) already took this plan.
+        finished = true;
+        setStatus("info", "Já aplicado ou descartado (por exemplo, pelo Aplicar todos de outro cartão). Nada foi feito agora.");
+      } else if (status === "PARTIAL_APPLY" || status === "UNKNOWN_OUTCOME") {
         // Part of the change may be live and the plan is retired: the card
         // is done, and the AI has to read the account back before drafting
         // anything again.
