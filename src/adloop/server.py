@@ -6010,7 +6010,7 @@ def _register_native_batch_tools() -> None:
     if not enabled():
         return
 
-    @_tool(title="Validate a Google Ads batch", annotations=_READONLY, tags={"ads:write"})
+    @_tool(title="Validate a Google Ads batch", annotations=_READONLY, tags={"ads", "ads:write"})
     @_safe
     def validate_change_batch(plan_ids: _StrList) -> dict:
         """Validate an ordered list of pending Google Ads plans for one account.
@@ -6021,7 +6021,7 @@ def _register_native_batch_tools() -> None:
         """
         return validate(current_config(), plan_ids)
 
-    @_tool(title="Apply a validated Google Ads batch", annotations=_DESTRUCTIVE, tags={"ads:write"})
+    @_tool(title="Apply a validated Google Ads batch", annotations=_DESTRUCTIVE, tags={"ads", "ads:write"})
     @_safe
     def apply_change_batch(plan_ids: _StrList, validation_token: str) -> dict:
         """Apply exactly the ordered plans reviewed in validate_change_batch.
