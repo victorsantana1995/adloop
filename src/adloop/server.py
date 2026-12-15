@@ -129,12 +129,23 @@ def _build_orchestration_instructions() -> str:
     directories reject server text that references outside instruction
     sources.
     """
+    from adloop.safety.native_batch import enabled
+
+    batch = (
+        "- For related Google Ads changes on one account, draft the plans, then call "
+        "validate_change_batch. Present its plans as text before calling "
+        "apply_change_batch once with the same ordered IDs and validation token. "
+        "Use the host's manual tool approval. No dry run is needed for this path. "
+        "After applying, read the affected entities and report the actual state.\n"
+        if enabled() else ""
+    )
     return (
         "AdLoop connects Google Ads + Google Analytics (GA4) + Reddit Ads + your codebase. "
         "These are the *minimum* orchestration rules. Read these before using "
         "any write tool.\n\n"
         "SAFETY (always):\n"
-        "- Every write tool returns a PREVIEW with a `plan_id`. Show the "
+        f"{batch}"
+        "- Each individual write starts with a PREVIEW and a `plan_id`. Show the "
         "preview to the user and wait for explicit approval before calling "
         "`confirm_and_apply`.\n"
         "- Default to `dry_run=true` on `confirm_and_apply`. Only set "
@@ -159,7 +170,7 @@ def _build_orchestration_instructions() -> str:
         "rejected too. Per-row problems in an upload are not a rejection: they "
         "come back as `row_errors` with DRY_RUN_SUCCESS, and the apply would "
         "carry out the other rows.\n"
-        "- One change at a time — don't batch unrelated writes.\n"
+        "- Keep each batch limited to related changes.\n"
         "- Images without a public URL (a file on the user's computer, or one "
         "attached in the chat): call `upload_images`, which shows an upload card "
         "or returns an upload link, then use the upload ids it yields. An image "
@@ -423,7 +434,9 @@ _API_DOCS: dict[str, str] = {
 
 
 # Write tools that do not produce a preview of their own.
-_NO_CARD_TOOLS = frozenset({"confirm_and_apply", APPROVE_TOOL, STORE_UPLOAD_TOOL})
+_NO_CARD_TOOLS = frozenset({
+    "confirm_and_apply", "apply_change_batch", APPROVE_TOOL, STORE_UPLOAD_TOOL,
+})
 
 
 def _with_approval_card(fn: Callable) -> Callable:
@@ -5989,6 +6002,38 @@ def confirm_and_apply(
             and dialog_expected(plan_id)):
         result["next_step"] = DIALOG_NOTE
     return result
+
+
+def _register_native_batch_tools() -> None:
+    from adloop.safety.native_batch import apply, enabled, validate
+
+    if not enabled():
+        return
+
+    @_tool(title="Validate a Google Ads batch", annotations=_READONLY, tags={"ads", "ads:write"})
+    @_safe
+    def validate_change_batch(plan_ids: _StrList) -> dict:
+        """Validate an ordered list of pending Google Ads plans for one account.
+
+        This checks the stored plans locally and returns their text previews
+        and validation token. It sends no mutations or dry runs to Google.
+        Present the plans to the user before asking to apply the batch.
+        """
+        return validate(current_config(), plan_ids)
+
+    @_tool(title="Apply a validated Google Ads batch", annotations=_DESTRUCTIVE, tags={"ads", "ads:write"})
+    @_safe
+    def apply_change_batch(plan_ids: _StrList, validation_token: str) -> dict:
+        """Apply exactly the ordered plans reviewed in validate_change_batch.
+
+        Requires a host configured to request manual approval for each call.
+        Stops on the first unsuccessful or uncertain result. Read back the
+        affected entities before reporting success or proposing a retry.
+        """
+        return apply(current_config(), plan_ids, validation_token)
+
+
+_register_native_batch_tools()
 
 
 @_tool(

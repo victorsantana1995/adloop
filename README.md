@@ -701,3 +701,25 @@ The open-source version runs entirely on your machine. No data is collected, sto
 Made by [@kLOsk](https://github.com/kLOsk) | [AdLoop Cloud](https://getadloop.com) | [Privacy Policy](PRIVACY.md)
 
 </div>
+
+### Text approval for Google Ads batches (Pareto fork)
+
+On a self-hosted connector whose host asks for manual approval on every
+`apply_change_batch` call, set `ADLOOP_CARDS=0`, `ADLOOP_NATIVE_BATCH=1` and
+`safety.allow_chat_approval: true`. The application host owns the permission
+prompt. Set an explicit ask rule in Claude Code before enabling the server
+switch, or require approval for that tool in the Claude connector settings.
+The batch switch defaults to off. Leave it off on hosts without per-call
+approval or on shared unauthenticated HTTP servers.
+
+Draft related changes for one Google Ads account, call `validate_change_batch`
+and show its plans as text. Validation checks the stored plans locally and
+makes no Google Ads mutation or validate-only call. Apply the exact ordered
+list once with `apply_change_batch`. The validation expires after 15 minutes.
+Read the affected entities after the call. The batch stops on the first
+failure or uncertain result and returns what was applied and what was not
+attempted. Operations that require additional confirmation use their individual
+approval flow. The server still honors `require_dry_run` and blocked operations.
+
+Rollback: remove `ADLOOP_NATIVE_BATCH` and restart the connector. Restore the
+previous `ADLOOP_CARDS` value to restore the prior card behavior.
