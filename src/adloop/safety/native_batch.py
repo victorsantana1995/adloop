@@ -110,6 +110,13 @@ def validate(config: AdLoopConfig, plan_ids: list[str]) -> dict:
     }
 
 
+def _clean_apply(result: dict) -> bool:
+    details = result.get("result") or {}
+    return result.get("status") == "APPLIED" and not any(
+        details.get(key) for key in ("partial_failure", "row_errors", "error")
+    )
+
+
 def apply(config: AdLoopConfig, plan_ids: list[str], validation_token: str) -> dict:
     from adloop.ads.write import confirm_and_apply
 
@@ -122,7 +129,7 @@ def apply(config: AdLoopConfig, plan_ids: list[str], validation_token: str) -> d
         expires = int(timestamp)
         if not hmac.compare_digest(_sign(plans, expires, nonce).encode(), signature.encode()):
             raise ValueError("The batch changed. Validate it again before asking for approval.")
-        if not _consume(validation_token, expires):
+        if not _consume(signature, expires):
             raise ValueError("The validation expired or was already used. Review and validate a new batch.")
     except ValueError as exc:
         return {"status": "BATCH_REJECTED", "error": str(exc)}
@@ -138,7 +145,7 @@ def apply(config: AdLoopConfig, plan_ids: list[str], validation_token: str) -> d
                 "status": "UNKNOWN_OUTCOME",
                 "message": "The apply did not return a result. Verify the entity before retrying.",
             }
-        if result.get("status") != "APPLIED":
+        if not _clean_apply(result):
             return {
                 "status": "BATCH_STOPPED",
                 "applied": applied,

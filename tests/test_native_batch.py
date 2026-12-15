@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from adloop.config import AdLoopConfig, SafetyConfig
-from adloop.safety.native_batch import _consume, apply, enabled, validate
+from adloop.safety.native_batch import _clean_apply, _consume, apply, enabled, validate
 
 
 def test_batch_requires_explicit_mode_and_cardless_host(monkeypatch):
@@ -34,3 +34,8 @@ def test_validation_token_can_only_be_used_once_even_concurrently():
         results = list(executor.map(lambda _: _consume(token, expires), range(2)))
     assert sorted(results) == [False, True]
     assert not _consume(secrets.token_hex(16), int(time.time()) - 1)
+
+def test_applied_result_with_google_partial_failure_stops_the_batch():
+    assert not _clean_apply({"status": "APPLIED", "result": {"partial_failure": True}})
+    assert not _clean_apply({"status": "UNKNOWN_OUTCOME"})
+    assert _clean_apply({"status": "APPLIED", "result": {"partial_failure": False}})
